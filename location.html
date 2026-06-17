@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<head>    
+  <meta http-equiv="content-type" content="text/html; charset=UTF-8" />
+  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.2.0/dist/leaflet.js"></script>
+  <script src="https://ajax.googleapis.com/ajax/libs/jquery/1.11.1/jquery.min.js"></script>
+  <script src="https://unpkg.com/three@0.160.1/build/three.min.js"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.2.0/dist/leaflet.css"/>
+  <style>
+    html, body {width: 100%;height: 100%;margin: 0;padding: 0;}
+    #the_map {
+      position : relative;
+      width : 100.0%;
+      height: 100.0%;
+      left: 0.0%;
+      top: 0.0%;
+      cursor: pointer;
+    }
+    #compas_container { position: absolute; top: 100px; left: 0%; z-index: 999; }
+    #compas {
+      width: 128px;
+      margin-left: auto;
+      margin-right: auto;
+      display: block;
+      padding: 15px;
+    }
+  </style>
+</head>
+<body>
+  <div id="root" style="width: 100%; height: 100%">
+    GPS/LBS:<input type="checkbox" name="gps_lbs" onchange="switcher(this)">
+    Touch:<input type="checkbox" name="touch" onchange="switcher(this)">
+    AR:<input type="checkbox" name="ar" onchange="switcher(this)">
+    <input type="text" name="websocket" value="">
+    <button id="connect" style="border-style: outset;" onclick="gpsd(this)">connect</button>
+    <div id="log"></div>
+    <div id="compas_container">
+      <img id="compas" src="https://marketplace.canva.com/4Y_5M/MAFYle4Y_5M/1/tl/canva-compass-icon.-vintage-compass.-MAFYle4Y_5M.png">
+    </div>
+    <div id="the_map" style="opacity: 1;"></div>
+  </div>
+  <canvas id="xr-canvas"></canvas>
+</body>
+<script>
+var the_map = L.map('the_map', {
+  center: [0,0],
+  zoom: 24, //3,
+  maxBounds: null,
+  layers: [],
+  worldCopyJump: false,
+  crs: L.CRS.EPSG3857
+});
+
+var opts = {
+  "attribution": null, 
+  "detectRetina": false, 
+  "maxZoom": 25, 
+  "minZoom": 1, 
+  "noWrap": false, 
+  "subdomains": "abc"
+}
+
+var tile_osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', opts)
+var tile_opentopomap = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', opts)
+var tile_esri = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', opts)
+var tile_cartodb_day = L.tileLayer('https://cartodb-basemaps-{s}.global.ssl.fastly.net/light_all/{z}/{x}/{y}.png', opts)
+var tile_cartodb_night = L.tileLayer('https://cartodb-basemaps-{s}.global.ssl.fastly.net/dark_all/{z}/{x}/{y}.png', opts)
+var tile_custom = L.tileLayer('/tiles/{z}/{x}/{y}.png', opts).addTo(the_map)
+
+L.control.layers({"OSM": tile_osm, 'OTM': tile_opentopomap, 'ESRI': tile_esri, 'CartoDB_day': tile_cartodb_day, 'CartoDB_night': tile_cartodb_night, 'custom': tile_custom}).addTo(the_map)
+L.control.scale().addTo(the_map)
+
+document.querySelectorAll('input[name="websocket"]')[0].value = `ws${(location.protocol=='https:')?'s':''}://${(location.host)?location.host:'localhost'}:5555`
+
+var websocket
+function gpsd(button)
+{
+  var button = document.getElementById("connect")
+  if(button.style.borderStyle == 'outset')
+  {
+    button.innerHTML = "disconnect"
+    button.style.borderStyle = 'inset'
+    websocket = new WebSocket( document.querySelectorAll('input[name="websocket"]')[0].value )
+    websocket.onclose = function(event) {
+      button.innerHTML = "connect"
+      button.style.borderStyle = 'outset'
+      websocket = null
+    }
+    websocket.onerror = function(error) {
+      button.innerHTML = "connect"
+      button.style.borderStyle = 'outset'
+      websocket = null
+    }
+  }
+  else if(button.style.borderStyle == 'inset')
+  {
+    websocket.close()
+    button.innerHTML = "connect"
+    button.style.borderStyle = 'outset'
+    websocket = null
+  }
+}
+
+var options = {gps_lbs: false, touch: false, ar: false}
+function switcher(checkbox)
+{
+  options[checkbox.name] = checkbox.checked
+  switch(checkbox.name)
+  {
+    case 'gps_lbs':
+      break
+    case 'touch':
+      break
+    case 'ar':
+      if(checkbox.checked)
+        create_AR()
+      else
+        destroy_AR()
+      break
+  }
+
+  if(options.ar)
+  {
+    if(options.gps_lbs || options.touch)
+    {
+      document.getElementById('the_map').style.opacity = 0.75
+      document.getElementById('compas_container').style.opacity = 0.75
+    }
+    else
+    {
+      document.getElementById('the_map').style.opacity = 0
+      document.getElementById('compas_container').style.opacity = 0
+    }
+  }
+  else
+    document.getElementById('the_map').style.opacity = 1
+}
+
+var me
+the_map.on('click', function(e){
+  if(! options.touch)
+    return
+  var coords = e.latlng
+  if(me) the_map.removeLayer(me)
+  me = L.circleMarker(coords, {color:'blue', radius:5}).addTo(the_map)
+  if(prev)
+  {
+    L.polyline([prev, coords], {color: 'blue'}).addTo(the_map);
+    document.getElementById("log").innerHTML = `step: ${new L.LatLng(prev.lat, prev.lng).distanceTo(new L.LatLng(coords.lat, coords.lng)).toFixed(2)} meters`
+  }
+  prev = coords
+  if(websocket) websocket.send(`${new Date().toISOString()} ${coords.lat} ${coords.lng}\n`)
+});
+
+var prev
+setInterval(function(){
+  if(! options.gps_lbs)
+    return
+  navigator.geolocation.getCurrentPosition(function(position){
+    if(me) the_map.removeLayer(me)
+    me = L.circleMarker([position.coords.latitude,position.coords.longitude], {color: 'blue', radius: 5}).addTo(the_map)
+    if(prev)
+      L.polyline([[prev.lat,prev.lng], [position.coords.latitude,position.coords.longitude]], {color: 'blue'}).addTo(the_map)
+    else
+      the_map.flyTo([position.coords.latitude,position.coords.longitude], (the_map.getZoom()<10)?17:the_map.getZoom())
+    prev = {lat: position.coords.latitude, lng: position.coords.longitude}
+    if(websocket) websocket.send(`${new Date().toISOString()} ${position.coords.latitude} ${position.coords.longitude}\n`)
+    document.getElementById("log").innerHTML = `lat=${position.coords.latitude} lon=${position.coords.longitude} alt=${position.coords.altitude.toFixed(1)} (acc=${position.coords.altitudeAccuracy}), speed=${(position.coords.speed||0).toFixed(1)} m/s, heading=${position.coords.heading}`
+  })
+}, 1000)
+
+var direction
+if ('DeviceOrientationEvent' in window)
+  window.addEventListener('deviceorientationabsolute', function(eventData)
+  {
+    direction = eventData.alpha;
+
+    var compas = document.getElementById("compas");
+    compas.style.webkitTransform = "rotate(" + direction + "deg)";
+    compas.style.MozTransform = "rotate(" + direction + "deg)";
+    compas.style.transform = "rotate(" + direction + "deg)";
+  }, false);
+else
+  document.getElementById("log").innerHTML = 'no DeviceOrientationEvent'
+
+const canvas = document.getElementById('xr-canvas');
+const gl = canvas.getContext('webgl', { xrCompatible: true });
+
+let xrSession = null;
+let xrRefSpace = null;
+let xrFrame = null;
+
+var azimuth
+function create_AR()
+{
+  init_webgl()
+  navigator.xr.requestSession('immersive-ar', {
+    requiredFeatures: ['local-floor'],
+    optionalFeatures: ['dom-overlay'],
+    domOverlay: { root: document.getElementById('root') }
+  }).then(session => {
+    azimuth = direction
+    xrSession = session;
+    session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
+
+    session.requestReferenceSpace('local').then(refSpace => {
+      xrRefSpace = refSpace;
+      session.requestAnimationFrame(onXRFrame);
+    });
+  }, error=>{alert(error)});
+}
+function destroy_AR()
+{
+  cancelAnimationFrame(onXRFrame)
+  renderer.dispose()
+  xrSession.end()
+}
+
+function move_by_meters(coords, delta_lon, delta_lat)
+{
+    const R = 6378137; 
+    const latRad = coords.lat * (Math.PI / 180);
+    const deltaLat = delta_lat / R * (180 / Math.PI); 
+    const deltaLng = delta_lon / (R * Math.cos(latRad)) * (180 / Math.PI);
+    const newLat = coords.lat + deltaLat;
+    const newLng = coords.lng + deltaLng;
+    document.getElementById("log").innerHTML = `step: left=${delta_lat.toFixed(2)} up=${delta_lon.toFixed(2)} meters`
+    return L.latLng(newLat, newLng);
+}
+
+var last_virtual, last_real
+var material = new THREE.LineBasicMaterial( { color: 0xffffff, linewidth: 10 } );
+function track(position, orientation)
+{
+  if(! options.ar)
+    return
+
+  try {
+  var x = position.x*Math.cos(azimuth*Math.PI/180) + position.z*Math.sin(azimuth*Math.PI/180),
+    z = position.z*Math.cos(azimuth*Math.PI/180) - position.x*Math.sin(azimuth*Math.PI/180)
+  if(last_virtual)
+  {
+    var points = []
+    points.push( new THREE.Vector3( last_virtual.x, last_virtual.y, last_virtual.z ) );
+    points.push( new THREE.Vector3( position.x, position.y, position.z ) );
+    var geometry = new THREE.BufferGeometry().setFromPoints( points );
+    var line = new THREE.Line( geometry, material );
+    scene.add( line );
+
+    if(prev)
+    {
+      if(me) the_map.removeLayer(me)
+      var current = move_by_meters(prev, x-last_real.x, last_real.z-z)
+      me = L.circleMarker(current, {color:'blue', radius:5}).addTo(the_map)
+      L.polyline([prev, current], {color: 'blue'}).addTo(the_map);
+      prev = current
+    }
+
+    if(websocket) websocket.send(`${new Date().toISOString()} ${current.lat} ${current.lng}\n`)
+  }
+  last_virtual = position
+  last_real = {x: x, z: z}
+  } catch(e) {}
+}
+
+function onXRFrame(time, frame)
+{
+  let session = frame.session;
+  session.requestAnimationFrame(onXRFrame);
+  const pose = frame.getViewerPose(xrRefSpace);
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, session.renderState.baseLayer.framebuffer);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  
+  if (pose) {
+    for (const view of pose.views) {
+      const viewport = session.renderState.baseLayer.getViewport(view);
+      gl.viewport(viewport.x, viewport.y, viewport.width, viewport.height);
+      
+      track(pose.transform.position, pose.transform.orientation)
+      renderer.setSize(viewport.width, viewport.height)
+      camera.matrix.fromArray(view.transform.matrix)
+      camera.projectionMatrix.fromArray(view.projectionMatrix);
+      camera.updateMatrixWorld(true);
+      renderer.render(scene, camera)
+    }
+  }
+}
+
+var scene, camera, renderer
+function init_webgl()
+{
+  scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 20);
+  camera.matrixAutoUpdate = false
+
+  renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, canvas: canvas, context: gl });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  //renderer.autoClear = false
+  document.body.appendChild(renderer.domElement);
+
+  renderer.xr.enabled = true;
+
+  const light = new THREE.HemisphereLight(0xffffff, 0xbbbbff, 1);
+  scene.add(light);
+}
+</script>
+</body>
+</html>
+
+<!--
+chrome://flags/#unsafely-treat-insecure-origin-as-secure
+websocat -b ws-l:127.0.0.1:5555 - | ./nmea.py 127.0.0.1 2947
+-->
+
+<!--
+https://wiki.openstreetmap.org/wiki/Zoom_levels
+
+import math
+def lon2tile(lon, zoom):
+    return math.floor((lon + 180) / 360 * math.pow(2, zoom))
+
+def lat2tile(lat, zoom):
+    latRad = lat * math.pi / 180;
+    return math.floor((1 - math.log(math.tan(latRad) + 1 / math.cos(latRad)) / math.pi) / 2 * math.pow(2, zoom))
+
+def tile2latlon(xtile, ytile, zoom):
+  n = 2.0 ** zoom
+  lon_deg = xtile / n * 360.0 - 180.0
+  lat_rad = math.atan(math.sinh(math.pi * (1 - 2 * ytile / n)))
+  lat_deg = math.degrees(lat_rad)
+  return (lat_deg, lon_deg)
+
+tileX = lon2tile(longitude=0, zoom=24)
+tileY = lat2tile(latitude=0, zoom=24)
+lat,lon = tile2latlon(x, y, zoom)
+
+
+convert -rotate 270 schema_big.png schema_big-north_oriented.png
+convert -resize '154%' schema_big-north_oriented.png schema_big-north_oriented-resized.png
+convert -crop 256x256 schema_big-north_oriented-resized.png +adjoin out-%03d.png
+find . -type f -name 'out-*' | xargs -I 'img' convert -extent 256x256 'img' 'img'
+z=24
+y0=8388608
+x0=8388608
+for y in `seq $y0 $[y0+9]`; do
+  for x in `seq $x0 $[x0+15]`; do
+    mkdir -p $z/$x
+    mv $(ls --color=never -1 out-*.png | head -n 1) $z/$x/$y.png
+  done
+done
+-->

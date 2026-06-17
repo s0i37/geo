@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html>
+<head>    
+<meta http-equiv="content-type" content="text/html; charset=UTF-8" />
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.2.0/dist/leaflet.js"></script>
+<script src="https://ajax.googleapis.com/ajax/libs/jquery/1.11.1/jquery.min.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.2.0/dist/leaflet.css"/>
+<style>
+ html, body { width: 100%; height: 100%; margin: 0; padding: 0; }
+ #the_map { position: relative; width: 100.0%; height: 100.0%; left: 0.0%; top: 0.0%; }
+</style>
+</head>
+<body>
+<div id="the_map"></div>
+</body>
+<script>
+var the_map = L.map('the_map',
+{
+  center: [56,60],
+  zoom: 13,
+  maxBounds: null,
+  layers: [],
+  worldCopyJump: false,
+  crs: L.CRS.EPSG3857
+});
+
+var opts = {
+  "attribution": null, 
+  "detectRetina": false, 
+  "maxZoom": 25, 
+  "minZoom": 1, 
+  "noWrap": false, 
+  "subdomains": "abc"
+}
+
+var tile_osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', opts).addTo(the_map)
+var tile_opentopomap = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', opts)
+var tile_esri = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', opts)
+var tile_cartodb_day = L.tileLayer('https://cartodb-basemaps-{s}.global.ssl.fastly.net/light_all/{z}/{x}/{y}.png', opts);
+var tile_cartodb_night = L.tileLayer('https://cartodb-basemaps-{s}.global.ssl.fastly.net/dark_all/{z}/{x}/{y}.png', opts)
+var tile_stadia = L.tileLayer('https://tiles.stadiamaps.com/tiles/alidade_satellite/{z}/{x}/{y}{r}.png', opts)
+
+L.control.layers({"OSM": tile_osm, 'OTM': tile_opentopomap, 'ESRI': tile_esri, 'CartoDB_day': tile_cartodb_day, 'CartoDB_night': tile_cartodb_night, 'Stadia': tile_stadia}).addTo(the_map)
+L.control.scale().addTo(the_map)
+
+var circles = {}, lines = {}
+var websocket = new WebSocket("ws://localhost:5555")
+websocket.onmessage = function(event) {
+  event.data.text().then(function(text){
+    var coord = text.trim()
+    if(coord.split(" ").length <= 3) // 56.10 60.20 (label)
+    {
+      if(coord[0] == "-") // -56 60
+      {
+        coord = coord.slice(1)
+        var [lat,lon] = coord.split(" ").slice(0,2).map(parseFloat)
+        the_map.removeLayer(circles[`${lat},${lon}`])
+      }
+      else
+      {
+        var [lat,lon,label] = coord.split(" ")
+        var circle = L.circleMarker([lat,lon].map(parseFloat),
+        {
+          "bubblingMouseEvents": true,
+          "color": "#3388ff",
+          "fillColor": "#3388ff",
+          "fillOpacity": 0.2,
+          "opacity": 1.0,
+          "radius": 1,
+        }).addTo(the_map)
+        if(label)
+          circle.bindTooltip(label, {permanent: true, direction: 'auto'}).openTooltip()
+        circles[`${lat},${lon}`] = circle
+      }
+    }
+    else if(coord.split(" ").length <= 5) // 56.10 60.20 56.20 60.30 (label)
+    {
+      if(coord[0] == "-") // -56.10 60.20 56.20 60.30
+      {
+        coord = coord.slice(1)
+        var [lat_from,lon_from,lat_to,lon_to] = coord.split(" ").slice(0,4).map(parseFloat)
+        the_map.removeLayer(lines[`${lat_from},${lon_from},${lat_to},${lon_to}`])
+      }
+      else
+      {
+        var [lat_from,lon_from,lat_to,lon_to,label] = coord.split(" ")
+        var polyline = L.polyline([[lat_from,lon_from].map(parseFloat),[lat_to,lon_to].map(parseFloat)], {color: 'blue'}).addTo(the_map);
+        if(label)
+          polyline.bindTooltip(label, {permanent: true, direction: 'auto'}).openTooltip()
+        lines[`${lat_from},${lon_from},${lat_to},${lon_to}`] = polyline
+      }
+    }
+  })
+}
+
+the_map.on({click: function(e) { console.log(e.latlng) } })
+</script>
+</html>
+
+<!--
+websocat -b ws-l:0.0.0.0:5555 -
+56.10 60.20
+56.10 60.20 56.20 60.30
+-->
