@@ -28,16 +28,20 @@ websocat -b ws-l:0.0.0.0:5555 - | ./nmea.py 127.0.0.1 2947
 
 ### GPS
 Typical outdoor location detection:
+
 ![GPS](demo/gps.gif)
 
 ### LBS
 Determining location on the street (in the absence of GPS) or inside public buildings:
+
 ![LBS](demo/lbs.gif)
 
 ### Manual (touch)
 Manually indicating the location on the map (in the absence of GPS and LBS) inside private premises:
+
 ![Touch](demo/touch.gif)
 
 ### AR
 Automatic indoor tracking using orientation (3DoF) and acceleration and camera sensors (6DoF):
+
 ![AR](demo/ar.gif)
